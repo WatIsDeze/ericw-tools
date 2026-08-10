@@ -115,6 +115,41 @@ TEST(common, q1Contents)
     }
 }
 
+TEST(common, q1ContentsParse)
+{
+    auto *game = bspver_q1.game;
+
+    struct case_t
+    {
+        const char *texname;
+        contents_int_t expected_ewt;
+        int expected_q1;
+    };
+
+    std::vector<case_t> cases{
+        {"something", EWT_VISCONTENTS_SOLID, CONTENTS_SOLID},
+        {"*something", EWT_VISCONTENTS_WATER, CONTENTS_WATER},
+        {"*slimexyz", EWT_VISCONTENTS_SLIME, CONTENTS_SLIME},
+        {"*lavaxyz", EWT_VISCONTENTS_LAVA, CONTENTS_LAVA},
+        {"skyxyz", EWT_VISCONTENTS_SKY, CONTENTS_SKY},
+        // these HL contents are not supported in q1 mode
+        {"!something", EWT_VISCONTENTS_SOLID, CONTENTS_SOLID},
+        {"!cur_0X", EWT_VISCONTENTS_SOLID, CONTENTS_SOLID},
+    };
+
+    for (const case_t &c : cases) {
+        // check face_get_contents
+        auto case_contents = game->face_get_contents(c.texname, {}, {}, false);
+        EXPECT_EQ(case_contents.flags, c.expected_ewt);
+
+        // check EWT -> Q1
+        EXPECT_EQ(c.expected_q1, game->contents_to_native(case_contents));
+
+        // check Q1 -> EWT
+        EXPECT_EQ(c.expected_ewt, game->create_contents_from_native(c.expected_q1).flags);
+    }
+}
+
 TEST(common, hlCurrents)
 {
     auto *game = bspver_hl.game;
@@ -179,6 +214,21 @@ TEST(common, clusterContents)
             // check portal_can_see_through
             EXPECT_FALSE(contentflags_t::portal_can_see_through(empty, solid_detail));
         }
+    }
+}
+
+TEST(common, twoSided)
+{
+    EXPECT_FALSE(contentflags_t::is_two_sided(contentflags_t::make(EWT_VISCONTENTS_SOLID)));
+    EXPECT_TRUE(contentflags_t::is_two_sided(contentflags_t::make(EWT_VISCONTENTS_WATER)));
+
+    const auto di = contentflags_t::create_detail_illusionary_contents(contentflags_t::make(EWT_VISCONTENTS_SOLID));
+    EXPECT_FALSE(contentflags_t::is_two_sided(di));
+
+    {
+        auto di_mirrorinside = di;
+        di_mirrorinside.set_mirrored(true);
+        EXPECT_TRUE(contentflags_t::is_two_sided(di_mirrorinside));
     }
 }
 
@@ -477,6 +527,43 @@ TEST(imglib, png)
 
     EXPECT_EQ(texture->width_scale, 1);
     EXPECT_EQ(texture->height_scale, 1);
+}
+
+TEST(imglib, q1wad)
+{
+    auto *game = bspver_q1.game;
+
+    settings::common_settings settings;
+    game->init_filesystem("placeholder.map", settings);
+
+    {
+        SCOPED_TRACE("check it's not loaded initially");
+
+        auto [texture, resolve, data] = img::load_texture("orangestuff8", false, game, settings, false, true);
+        ASSERT_FALSE(texture);
+    }
+
+    auto wad_path = std::filesystem::path(testmaps_dir) / "deprecated" / "free_wad.wad";
+    ASSERT_TRUE(fs::addArchive(wad_path, false));
+
+    {
+        SCOPED_TRACE("check it's loaded now");
+
+        auto [texture, resolve, data] = img::load_texture("orangestuff8", false, game, settings, false, true);
+        ASSERT_TRUE(texture);
+
+        EXPECT_EQ(texture->meta.name, "orangestuff8");
+        EXPECT_EQ(texture->meta.width, 64);
+        EXPECT_EQ(texture->meta.height, 64);
+        EXPECT_EQ(texture->meta.extension.value(), img::ext::MIP);
+        EXPECT_FALSE(texture->meta.color_override);
+
+        EXPECT_EQ(texture->width, 64);
+        EXPECT_EQ(texture->height, 64);
+
+        EXPECT_EQ(texture->width_scale, 1);
+        EXPECT_EQ(texture->height_scale, 1);
+    }
 }
 
 TEST(qmat, transpose)
